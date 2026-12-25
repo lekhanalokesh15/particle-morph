@@ -53,10 +53,40 @@
       opacity: 1;
       background: rgba(255, 142, 199, 0.15);
     }
+    #startOverlay {
+      position: fixed;
+      inset: 0;
+      background: #050208;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+      cursor: pointer;
+      transition: opacity 0.6s ease;
+    }
+    #startBtn {
+      background: none;
+      border: 1px solid #ff8ec7;
+      color: #ff8ec7;
+      padding: 14px 32px;
+      font-family: 'Courier New', monospace;
+      font-size: 15px;
+      letter-spacing: 3px;
+      cursor: pointer;
+      box-shadow: 0 0 18px rgba(255, 142, 199, 0.25);
+    }
+    #startBtn:hover {
+      background: rgba(255, 142, 199, 0.15);
+    }
   </style>
 </head>
 <body>
-  <audio id="bgMusic" src="music/bg-music.mp3" loop autoplay preload="auto"></audio>
+  <div id="startOverlay">
+    <button id="startBtn">TAP TO ENTER</button>
+  </div>
+
+  <audio id="bgMusic" src="music/bg-music.mp3" loop preload="auto"></audio>
   <button id="musicBtn">PLAY MUSIC</button>
 
   <div class="hud">
@@ -64,7 +94,7 @@
     <span id="counter">00 / 00</span>
   </div>
   <canvas id="canvas"></canvas>
-  <div class="hint">Press ENTER for next photo • Move cursor over the image to interact</div>
+  <div class="hint">Tap screen or press ENTER for next photo • Move cursor to interact</div>
 
   <script>
     const IMAGE_PATHS = [
@@ -99,9 +129,11 @@
     const labelEl = document.getElementById('label');
     const counterEl = document.getElementById('counter');
 
-    // Background music setup (auto-tries on load, starts once on first interaction)
+    // Background music & Tap to Enter overlay
     const bgMusic = document.getElementById('bgMusic');
     const musicBtn = document.getElementById('musicBtn');
+    const startOverlay = document.getElementById('startOverlay');
+    let overlayOpen = true;
     bgMusic.volume = 0.6;
 
     bgMusic.addEventListener('error', () => {
@@ -109,13 +141,6 @@
       musicBtn.style.borderColor = '#ff4d6d';
       musicBtn.style.color = '#ff4d6d';
     });
-
-    function startMusicOnce() {
-      if (!bgMusic.paused) return;
-      bgMusic.play().then(() => {
-        musicBtn.textContent = 'PAUSE MUSIC';
-      }).catch(() => {});
-    }
 
     function toggleMusic() {
       if (bgMusic.paused) {
@@ -133,12 +158,17 @@
       toggleMusic();
     });
 
-    // Attempt immediate autoplay on load
-    startMusicOnce();
-
-    // Fallback: start once on first click or key press
-    window.addEventListener('click', startMusicOnce, { once: true });
-    window.addEventListener('keydown', startMusicOnce, { once: true });
+    startOverlay.addEventListener('click', (e) => {
+      e.stopPropagation();
+      overlayOpen = false;
+      bgMusic.play().then(() => {
+        musicBtn.textContent = 'PAUSE MUSIC';
+      }).catch(() => {});
+      startOverlay.style.opacity = '0';
+      setTimeout(() => {
+        startOverlay.style.display = 'none';
+      }, 600);
+    });
 
     let width = (canvas.width = window.innerWidth);
     let height = (canvas.height = window.innerHeight);
@@ -290,9 +320,16 @@
       applyShape(currentIndex);
     }
 
-    // ONLY change image when Enter is pressed (never restarts or stops the music)
+    // Press Enter on desktop to change image
     window.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
+      if (!overlayOpen && e.key === 'Enter') {
+        nextShape();
+      }
+    });
+
+    // Tap anywhere on screen on mobile to change image
+    window.addEventListener('click', (e) => {
+      if (!overlayOpen && e.target.id !== 'musicBtn') {
         nextShape();
       }
     });
