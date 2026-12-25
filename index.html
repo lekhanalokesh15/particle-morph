@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Photo Particle Morph</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: #050208;
+      overflow: hidden;
+      font-family: 'Courier New', monospace;
+      color: #ff8ec7;
+    }
+    canvas { display: block; }
+    .hud {
+      position: fixed;
+      top: 18px;
+      left: 24px;
+      right: 24px;
+      display: flex;
+      justify-content: space-between;
+      font-size: 13px;
+      letter-spacing: 2px;
+      opacity: 0.75;
+      pointer-events: none;
+    }
+    .hint {
+      position: fixed;
+      bottom: 18px;
+      width: 100%;
+      text-align: center;
+      font-size: 12px;
+      opacity: 0.55;
+      pointer-events: none;
+    }
+    #musicBtn {
+      position: fixed;
+      bottom: 18px;
+      right: 24px;
+      background: none;
+      border: 1px solid #ff8ec7;
+      color: #ff8ec7;
+      padding: 4px 10px;
+      font-family: 'Courier New', monospace;
+      font-size: 11px;
+      letter-spacing: 1px;
+      cursor: pointer;
+      opacity: 0.75;
+      z-index: 10;
+    }
+    #musicBtn:hover {
+      opacity: 1;
+      background: rgba(255, 142, 199, 0.15);
+    }
+  </style>
+</head>
+<body>
+  <audio id="bgMusic" src="music/bg-music.mp3" loop autoplay preload="auto"></audio>
+  <button id="musicBtn">PLAY MUSIC</button>
+
+  <div class="hud">
+    <span id="label">LOADING...</span>
+    <span id="counter">00 / 00</span>
+  </div>
+  <canvas id="canvas"></canvas>
+  <div class="hint">Press ENTER for next photo • Move cursor over the image to interact</div>
+
+  <script>
+    const IMAGE_PATHS = [
+      'images/pic1.jpeg',
+      'images/pic2.jpeg',
+      'images/pic3.jpeg',
+      'images/pic4.jpeg',
+      'images/pic5.jpeg',
+      'images/pic6.jpeg',
+      'images/pic7.jpeg',
+      'images/pic8.jpeg',
+      'images/pic9.jpeg',
+      'images/pic10.jpeg',
+      'images/pic11.jpeg'
+    ];
+
+    const PINK_TINT_ONLY = false;
+    const MOUSE_RADIUS = 110;
+    const MOUSE_FORCE = 8;
+    const PARTICLE_GAP = 4;
+    const PARTICLE_SIZE = 3.2;
+
+    const SPRING_SPEED = 0.025;
+    const FRICTION = 0.88;
+    const COLOR_SPEED = 0.05;
+
+    const TRANSITIONS = ['SWIRL', 'EXPLODE', 'WAVE', 'FALL', 'SLIDE', 'IMPLODE'];
+    let lastTransition = '';
+
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const labelEl = document.getElementById('label');
+    const counterEl = document.getElementById('counter');
+
+    // Background music setup (auto-tries on load, starts once on first interaction)
+    const bgMusic = document.getElementById('bgMusic');
+    const musicBtn = document.getElementById('musicBtn');
+    bgMusic.volume = 0.6;
+
+    bgMusic.addEventListener('error', () => {
+      musicBtn.textContent = 'MUSIC NOT FOUND';
+      musicBtn.style.borderColor = '#ff4d6d';
+      musicBtn.style.color = '#ff4d6d';
+    });
+
+    function startMusicOnce() {
+      if (!bgMusic.paused) return;
+      bgMusic.play().then(() => {
+        musicBtn.textContent = 'PAUSE MUSIC';
+      }).catch(() => {});
+    }
+
+    function toggleMusic() {
+      if (bgMusic.paused) {
+        bgMusic.play().then(() => {
+          musicBtn.textContent = 'PAUSE MUSIC';
+        }).catch(() => {});
+      } else {
+        bgMusic.pause();
+        musicBtn.textContent = 'PLAY MUSIC';
+      }
+    }
+
+    musicBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleMusic();
+    });
+
+    // Attempt immediate autoplay on load
+    startMusicOnce();
+
+    // Fallback: start once on first click or key press
+    window.addEventListener('click', startMusicOnce, { once: true });
+    window.addEventListener('keydown', startMusicOnce, { once: true });
+
+    let width = (canvas.width = window.innerWidth);
+    let height = (canvas.height = window.innerHeight);
+
+    window.addEventListener('resize', () => {
+      width = canvas.width = window.innerWidth;
+      height = canvas.height = window.innerHeight;
+    });
+
+    const mouse = { x: -9999, y: -9999 };
+    window.addEventListener('mousemove', (e) => {
+      mouse.x = e.clientX;
+      mouse.y = e.clientY;
+    });
+    window.addEventListener('mouseleave', () => {
+      mouse.x = -9999;
+      mouse.y = -9999;
+    });
+
+    function extractParticlesFromImage(src) {
+      return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => {
+          const off = document.createElement('canvas');
+          const offCtx = off.getContext('2d');
+
+          const scale = Math.min(width / img.width, height / img.height);
+          const drawW = Math.floor(img.width * scale);
+          const drawH = Math.floor(img.height * scale);
+
+          off.width = drawW;
+          off.height = drawH;
+          offCtx.drawImage(img, 0, 0, drawW, drawH);
+
+          const data = offCtx.getImageData(0, 0, drawW, drawH).data;
+          const targets = [];
+
+          const offsetX = Math.floor((width - drawW) / 2);
+          const offsetY = Math.floor((height - drawH) / 2);
+
+          for (let y = 0; y < drawH; y += PARTICLE_GAP) {
+            for (let x = 0; x < drawW; x += PARTICLE_GAP) {
+              const i = (y * drawW + x) * 4;
+              targets.push({
+                x: x + offsetX,
+                y: y + offsetY,
+                r: data[i],
+                g: data[i + 1],
+                b: data[i + 2]
+              });
+            }
+          }
+          resolve({ name: src.split('/').pop(), targets });
+        };
+        img.onerror = () => reject(`Could not load ${src}`);
+        img.src = src;
+      });
+    }
+
+    let particles = [];
+    let shapes = [];
+    let currentIndex = 0;
+
+    function initParticles(count) {
+      particles = Array.from({ length: count }, () => ({
+        x: Math.random() * width,
+        y: Math.random() * height,
+        tx: width / 2,
+        ty: height / 2,
+        vx: 0,
+        vy: 0,
+        r: 255,
+        g: 150,
+        b: 200,
+        tr: 255,
+        tg: 150,
+        tb: 200
+      }));
+    }
+
+    function pickRandomTransition() {
+      const options = TRANSITIONS.filter((t) => t !== lastTransition);
+      const chosen = options[Math.floor(Math.random() * options.length)];
+      lastTransition = chosen;
+      return chosen;
+    }
+
+    function applyShape(index) {
+      const shape = shapes[index];
+      const transition = pickRandomTransition();
+
+      labelEl.textContent = `IMAGE // ${shape.name.toUpperCase()}  [${transition}]`;
+      counterEl.textContent = `${String(index + 1).padStart(2, '0')} / ${String(shapes.length).padStart(2, '0')}`;
+
+      if (particles.length !== shape.targets.length) {
+        initParticles(shape.targets.length);
+      }
+
+      const cx = width / 2;
+      const cy = height / 2;
+      const slideDir = Math.random() < 0.5 ? 1 : -1;
+
+      for (let i = 0; i < particles.length; i++) {
+        const p = particles[i];
+        const t = shape.targets[i];
+        p.tx = t.x;
+        p.ty = t.y;
+
+        if (PINK_TINT_ONLY) {
+          p.tr = 255;
+          p.tg = 110 + Math.random() * 110;
+          p.tb = 180 + Math.random() * 75;
+        } else {
+          p.tr = t.r;
+          p.tg = t.g;
+          p.tb = t.b;
+        }
+
+        const dx = p.x - cx;
+        const dy = p.y - cy;
+        const dist = Math.sqrt(dx * dx + dy * dy) || 1;
+
+        if (transition === 'SWIRL') {
+          p.vx += (-dy / dist) * (28 + Math.random() * 14);
+          p.vy += (dx / dist) * (28 + Math.random() * 14);
+        } else if (transition === 'EXPLODE') {
+          const power = 35 + Math.random() * 30;
+          p.vx += (dx / dist) * power;
+          p.vy += (dy / dist) * power;
+        } else if (transition === 'WAVE') {
+          p.vy += Math.sin(p.x * 0.015) * 55;
+          p.vx += (Math.random() - 0.5) * 20;
+        } else if (transition === 'FALL') {
+          p.vy += 28 + Math.random() * 40;
+          p.vx += (Math.random() - 0.5) * 24;
+        } else if (transition === 'SLIDE') {
+          p.vx += slideDir * (50 + Math.random() * 30);
+          p.vy += (Math.random() - 0.5) * 12;
+        } else if (transition === 'IMPLODE') {
+          p.vx -= (dx / dist) * (35 + Math.random() * 20);
+          p.vy -= (dy / dist) * (35 + Math.random() * 20);
+        }
+      }
+    }
+
+    function nextShape() {
+      if (!shapes.length) return;
+      currentIndex = (currentIndex + 1) % shapes.length;
+      applyShape(currentIndex);
+    }
+
+    // ONLY change image when Enter is pressed (never restarts or stops the music)
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        nextShape();
+      }
+    });
+
+    function animate() {
+      ctx.fillStyle = 'rgba(5, 2, 8, 0.25)';
+      ctx.fillRect(0, 0, width, height);
+
+      for (let i = 0; i < particles.length; i++) {
+        const p = particles[i];
+
+        const dx = p.x - mouse.x;
+        const dy = p.y - mouse.y;
+        const distSq = dx * dx + dy * dy;
+        if (distSq < MOUSE_RADIUS * MOUSE_RADIUS && distSq > 0.1) {
+          const dist = Math.sqrt(distSq);
+          const force = (MOUSE_RADIUS - dist) / MOUSE_RADIUS;
+          p.vx += (dx / dist) * force * MOUSE_FORCE;
+          p.vy += (dy / dist) * force * MOUSE_FORCE;
+        }
+
+        p.vx += (p.tx - p.x) * SPRING_SPEED;
+        p.vy += (p.ty - p.y) * SPRING_SPEED;
+        p.vx *= FRICTION;
+        p.vy *= FRICTION;
+        p.x += p.vx;
+        p.y += p.vy;
+
+        p.r += (p.tr - p.r) * COLOR_SPEED;
+        p.g += (p.tg - p.g) * COLOR_SPEED;
+        p.b += (p.tb - p.b) * COLOR_SPEED;
+
+        ctx.fillStyle = `rgb(${p.r | 0}, ${p.g | 0}, ${p.b | 0})`;
+        ctx.fillRect(p.x, p.y, PARTICLE_SIZE, PARTICLE_SIZE);
+      }
+
+      requestAnimationFrame(animate);
+    }
+
+    Promise.all(IMAGE_PATHS.map(extractParticlesFromImage))
+      .then((loaded) => {
+        shapes = loaded;
+        applyShape(0);
+        animate();
+      })
+      .catch((err) => {
+        labelEl.textContent = 'ERROR: ' + err;
+      });
+  </script>
+</body>
+</html>
